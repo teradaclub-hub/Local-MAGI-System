@@ -8,11 +8,17 @@
 #>
 
 [CmdletBinding()]
-param()
+param(
+    [string]$BriefingFile
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
+
+# 最新情報ブリーフィング読み込みモジュール
+. (Join-Path $PSScriptRoot 'Get-MagiBriefing.ps1')
+$MagiBriefing = Get-MagiBriefing -BriefingFile $BriefingFile
 
 # ==============================================================================
 # 1. MAGI ノード定義（実機IP・確定モデルID・連続再審議対策反映済み）
@@ -175,18 +181,36 @@ while ($true) {
         $finalObj = $null
 
         while ($attempt -lt $maxAttempts) {
-            $attempt++
-            $payload = @{
-                model            = $node.Model
-                messages         = @(
-                    @{ role = "system"; content = $node.SystemPrompt }
-                    @{ role = "user";   content = $prompt }
-                )
-                temperature      = $node.Temp
-                max_tokens       = $node.MaxTokens
-                reasoning_effort = $node.ReasoningEffort
-                stream           = $false
-            } | ConvertTo-Json -Depth 5
+        $attempt++
+
+        # 最新ブリーフィングがある場合は、全ノード共通の前提として先頭に注入
+        $effectivePrompt = if (-not [string]::IsNullOrWhiteSpace($MagiBriefing)) {
+            @"
+$MagiBriefing
+
+【制約条件】
+- 上記の【最新事実ブリーフィング】は最新の外部情報です。
+- 自身の学習済み知識と矛盾する場合は、必ず上記ブリーフィングの事実を優先して判断してください。
+
+【議題】
+$prompt
+"@
+        }
+        else {
+            $prompt
+        }
+
+        $payload = @{
+            model            = $node.Model
+            messages         = @(
+                @{ role = "system"; content = $node.SystemPrompt }
+                @{ role = "user";   content = $effectivePrompt }
+            )
+            temperature      = $node.Temp
+            max_tokens       = $node.MaxTokens
+            reasoning_effort = $node.ReasoningEffort
+            stream           = $false
+        } | ConvertTo-Json -Depth 5
 
             $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
 
